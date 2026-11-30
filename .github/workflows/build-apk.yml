@@ -1,0 +1,90 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'dev-agent/**'
+      - '.github/workflows/build-apk.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Create Capacitor project
+        run: |
+          mkdir -p apk-build/www
+          cd dev-agent
+          cp index.html style.css util.js app.js sw.js manifest.json icon.svg icon-192.png icon-512.png ../apk-build/www/
+          cd ../apk-build
+          cat > package.json <<'JSON'
+          {
+            "name": "dev-agent",
+            "version": "1.0.0",
+            "private": true,
+            "dependencies": {
+              "@capacitor/core": "^6.2.0",
+              "@capacitor/android": "^6.2.0",
+              "@capacitor/filesystem": "^6.0.0",
+              "@capacitor/share": "^6.0.0"
+            },
+            "devDependencies": {
+              "@capacitor/cli": "^6.2.0"
+            }
+          }
+          JSON
+          cat > capacitor.config.json <<'JSON'
+          {
+            "appId": "com.devagent.app",
+            "appName": "Dev Agent",
+            "webDir": "www",
+            "server": { "androidScheme": "https", "cleartext": true },
+            "plugins": { "CapacitorHttp": { "enabled": true } }
+          }
+          JSON
+          npm install
+          npx cap add android
+          npx cap sync android
+          RES=android/app/src/main/res
+          rm -rf $RES/mipmap-anydpi-v26
+          for d in $RES/mipmap-*; do
+            cp www/icon-192.png "$d/ic_launcher.png"
+            cp www/icon-192.png "$d/ic_launcher_round.png"
+            rm -f "$d/ic_launcher_foreground.png"
+          done
+
+      - name: Build debug APK
+        working-directory: apk-build/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Collect APK
+        run: cp apk-build/android/app/build/outputs/apk/debug/app-debug.apk DevAgent.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DevAgent-apk
+          path: DevAgent.apk
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: Dev Agent APK ${{ github.run_number }}
+          files: DevAgent.apk
